@@ -5,11 +5,12 @@ TRAIN_OR_TEST=${2}
 SEED=${3}
 WORK_DIR=${4}
 KEY4HEP_VERSION=${5}
+KEY4HEP_MODE=${6:-spack} 
 NEV=500
 
 ORIG_PARAMS=("$@")
 set --
-source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh --spack -r "$KEY4HEP_VERSION"
+source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh "--$KEY4HEP_MODE" -r "$KEY4HEP_VERSION"
 setup_status=$?
 set -- "${ORIG_PARAMS[@]}"
 
@@ -38,28 +39,34 @@ k4run $WORK_DIR/data_creation/utils/Pythia_generation/pythia.py \
       --Pythia8.PythiaInterface.pythiacard Zcard_${SEED}.cmd
 rm Zcard_${SEED}.cmd
 
-if [[ "${TRAIN_OR_TEST}" == "train" ]]
+if [[ "${TRAIN_OR_TEST}" == "train"  || "${TRAIN_OR_TEST}" == "val" ]]
 then
       
       ddsim --compactFile $K4GEO/FCCee/ALLEGRO/compact/ALLEGRO_o2_v01/ALLEGRO_o2_v01.xml \
             --outputFile out_sim_edm4hep_${SEED}.root \
             --inputFiles out_${SEED}.hepmc \
             --numberOfEvents $NEV \
+            --vertexSigma 5.96e-3 23.8e-6 0.397 36.3 \
             --random.seed $SEED \
-           --part.minimalKineticEnergy "0.00*MeV"   
-fi
-
-if [[ "${TRAIN_OR_TEST}" == "test" ]]
+            --steeringFile  $WORK_DIR/data_creation/condor_pipeline/ALLEGRO_straw/noBackground_parquet/utils/SteeringFile_ALLEGRO_o2_v01.py \
+            --part.userParticleHandler=''  \
+            --part.minimalKineticEnergy "0.00*MeV"   
+elif [[ "${TRAIN_OR_TEST}" == "test" ]]
 then
 
       ddsim --compactFile $K4GEO/FCCee/ALLEGRO/compact/ALLEGRO_o2_v01/ALLEGRO_o2_v01.xml \
             --outputFile out_sim_edm4hep_${SEED}.root \
             --inputFiles out_${SEED}.hepmc \
             --numberOfEvents $NEV \
+            --vertexSigma 5.96e-3 23.8e-6 0.397 36.3 \
             --random.seed $SEED \
+            --steeringFile  $WORK_DIR/data_creation/condor_pipeline/ALLEGRO_straw/noBackground_parquet/utils/SteeringFile_ALLEGRO_o2_v01.py \
             --part.userParticleHandler='' \
             --part.keepAllParticles true 
-fi        
+else 
+      echo "ERROR: unknown dataset type '${TRAIN_OR_TEST}', expected train, val or test" >&2
+      exit 2 
+fi
 rm out_${SEED}.root out_${SEED}.hepmc
       
 k4run $WORK_DIR/data_creation/condor_pipeline/ALLEGRO_straw/noBackground_parquet/utils/runALLEGRO_v1o2_trackerDigitizer.py --inputFile out_sim_edm4hep_${SEED}.root --outputFile digi/output_ALLEGRO_DIGI_${SEED}_${TRAIN_OR_TEST}.root

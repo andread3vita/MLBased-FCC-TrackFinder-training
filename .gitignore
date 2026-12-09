@@ -9,3 +9,6 @@ wandb/
 gun/
 tests/
 data_creation/*.cc
+*.png
+*.pdf
+

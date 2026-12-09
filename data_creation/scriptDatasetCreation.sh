@@ -43,8 +43,8 @@ case "${PIPELINE}" in
         ;;
 esac
 
-if [[ "${PIPELINE}" == *_parquet ]] && [ "${DETECTOR}" != "IDEA" ]; then
-    echo "Parquet pipelines are currently available only for detector IDEA." >&2
+if [[ "${PIPELINE}" == *_parquet ]] && [[ "${DETECTOR}" != "IDEA" && "${DETECTOR}" != "ALLEGRO" ]]; then
+    echo "Parquet pipelines are currently available only for detectors IDEA and ALLEGRO." >&2
     exit 2
 fi
 

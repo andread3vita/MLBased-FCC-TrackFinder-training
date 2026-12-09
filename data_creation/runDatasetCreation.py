@@ -21,7 +21,7 @@ def main():
 
     TRAIN_OR_TEST = sys.argv[1]             # train, val or test
     TYPE  = sys.argv[2]                     # noBackground, noBackground_parquet, noBackgroundDisplacement_parquet, background, background_parquet, loopers
-    DETECTOR = sys.argv[3]                  # IDEA or CLD
+    DETECTOR = sys.argv[3]                  # IDEA or ALLEGRO or ALLEGRO_straw
     MINSEED = sys.argv[4]                   # min seed
     MAXSEED = sys.argv[5]                   # max seed
     OUTDIR = sys.argv[6]                    # path to the folder where the dataset will be saved

@@ -18,10 +18,12 @@ Making the inference step reproducible: every inference run saves the
 per-particle cache next to the plot (``<stem>_particles.parquet``); re-running
 on that file skips the GPU step, so cuts/binning can be iterated cheaply.
 
-Plot style mirrors ``trackingEfficiencyPlot`` in
-``model_training/GATR/src/logger/plotting_tools.py``: log-spaced pT bins,
-teal square markers, binomial errors clipped at 1, log-x major/minor locators,
-dotted major/minor grids, and a textbox listing the truth selection.
+Plots are rendered with rootFig (mplhep FCC-ee style): FCC-ee Simulation
+label, binomial (TEfficiency) confidence intervals, points with bin widths,
+and a textbox listing the truth selection. The plotting path runs in the
+rootFig environment (e.g. ``uv run --project <rootfig project> python ...``);
+the inference path runs in the training container, which lacks rootFig - pass
+``--skip-plot`` there and plot from the saved cache afterwards.
 
 Matching definition (``--matching-metric``): ``double_majority`` requires
 hit efficiency >= 50% AND hit purity >= 50%; ``idea`` requires hit purity
@@ -44,6 +46,10 @@ python plot_tracking_efficiency_vs_pt.py \
 # iterate cuts on the saved cache, no GPU
 python plot_tracking_efficiency_vs_pt.py eff_particles.parquet \
     --gen-status 1 --min-pt 0.5 -o eff_gen1.png
+
+# same selection, efficiency vs theta instead of pT
+python plot_tracking_efficiency_vs_pt.py eff_particles.parquet \
+    --vs theta -o tracking_efficiency_vs_theta.png
 """
 
 import argparse
@@ -56,15 +62,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-
-import matplotlib
-
-matplotlib.use("Agg")
-matplotlib.rc("font", size=15)
-import matplotlib.pyplot as plt
-from matplotlib.ticker import LogLocator, MultipleLocator
-
-_TEAL = "#238A8DFF"  # reference-plot marker/error colour
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _DEFAULT_REPO = _SCRIPT_DIR.parent / "model_training" / "GATR_CIRCE_LOSS"
@@ -101,7 +98,8 @@ _INFERENCE_ONLY_OPTS = (
     "rejected_seed_policy", "matching_metric", "max_files", "max_events",
     "device", "batch_size", "max_batch_tokens", "num_threads",
     "data_config", "layers_per_superlayer", "position_scale",
-    "training_repo", "save_cache", "num_shards", "shard_id",
+    "training_repo", "save_cache", "cache_every", "event_id_offset",
+    "num_shards", "shard_id",
 )
 
 
@@ -139,8 +137,12 @@ def _import_eval_module(repo: Path):
 # ---------------------------------------------------------------------------
 # inference: checkpoint -> per-event condensation output
 # ---------------------------------------------------------------------------
-def run_inference(args):
-    """Return (events, meta) with per-event coords/beta/truth/hit_type/info."""
+def run_inference(args, on_chunk=None):
+    """Return (events, meta) with per-event coords/beta/truth/hit_type/info.
+
+    ``on_chunk(events, offset)``, paired with ``--cache-every``, receives
+    inference output in chunks as it is produced (for incremental cache
+    writing); those events are not returned again."""
     import torch
 
     repo = Path(args.training_repo)
@@ -265,14 +267,15 @@ def run_inference(args):
     if device.type == "cpu" and batch_size > 1:
         print("[inference] note: dense-masked CPU attention allocates "
               "(heads, T, T) score tensors; memory scales as hits^2")
-    events = _run_event_loop(ev, model, dataset, device, args.max_events,
-                             batch_size, max_batch_tokens)
+    events, n_consumed = _run_event_loop(
+        ev, model, dataset, device, args.max_events, batch_size,
+        max_batch_tokens, cache_every=args.cache_every, on_chunk=on_chunk)
     meta = {
         "checkpoint": str(Path(args.checkpoint).resolve()),
         "weights": weight_source,
         "embedding_dim": architecture["embedding_dim"],
         "files": files,
-        "events": len(events),
+        "events": n_consumed + len(events),
         "device": str(device),
         "batch_size": (batch_size if batch_size < (1 << 30)
                        else "token-packed"),
@@ -367,16 +370,19 @@ def _forward_batched(model, batch_graph, device):
 
 
 def _run_event_loop(ev, model, dataset, device, max_events, batch_size,
-                    max_batch_tokens):
+                    max_batch_tokens, cache_every=0, on_chunk=None):
     """Reference evaluator loop, additionally caching hit_type.
 
     Events are packed per forward as in training's TokenBudgetBatchSampler:
     up to ``batch_size`` events and (if max_batch_tokens > 0) up to
-    ``max_batch_tokens`` hits, whichever comes first."""
+    ``max_batch_tokens`` hits, whichever comes first. With
+    ``cache_every`` > 0, every ``cache_every`` events are handed to
+    ``on_chunk(events, offset)`` and dropped from memory."""
     import dgl
     import torch
 
     events = []
+    consumed = [0]
     iterator = iter(dataset)
     pending_graphs = []
     pending_rows = []
@@ -431,14 +437,20 @@ def _run_event_loop(ev, model, dataset, device, max_events, batch_size,
                     "particle_info": ev._particle_info(graph, rows_np),
                 }
             )
-        print(f"\r[inference] {len(events)} event(s) "
+            while (on_chunk is not None and cache_every > 0
+                   and len(events) >= cache_every):
+                on_chunk(events[:cache_every], consumed[0])
+                del events[:cache_every]
+                consumed[0] += cache_every
+        print(f"\r[inference] {len(events) + consumed[0]} event(s) "
               f"(last forward: {n_forward_events} events, "
               f"{n_forward_tokens} hits)", end="", flush=True)
 
     pending_tokens = [0]
 
     with torch.inference_mode():
-        while max_events <= 0 or len(events) + len(pending_graphs) < max_events:
+        while (max_events <= 0
+               or consumed[0] + len(events) + len(pending_graphs) < max_events):
             try:
                 graph, particle_rows = next(iterator)
             except StopIteration:
@@ -457,15 +469,15 @@ def _run_event_loop(ev, model, dataset, device, max_events, batch_size,
                 pending_tokens[0] = 0
         flush()
     print()
-    if not events:
+    if not events and consumed[0] == 0:
         raise SystemExit("dataset produced no events")
-    return events
+    return events, consumed[0]
 
 
 # ---------------------------------------------------------------------------
 # clustering + matching -> per-particle cache
 # ---------------------------------------------------------------------------
-def events_to_particles(events, meta, args):
+def events_to_particles(events, meta, args, event_offset=0):
     """Per-particle rows: kinematics, SI/CDC hit split, matched flag."""
     repo = Path(args.training_repo).resolve()
     if str(repo.parent) not in sys.path:
@@ -513,7 +525,7 @@ def events_to_particles(events, meta, args):
                 n_missing_info += 1
             rows.append(
                 {
-                    "eventID": event_id,
+                    "eventID": event_offset + event_id,
                     "particleID": int(tid),
                     "pT": info["pt"] if info else np.nan,
                     "theta": info["theta"] if info else np.nan,  # rad
@@ -549,11 +561,6 @@ def events_to_particles(events, meta, args):
 # ---------------------------------------------------------------------------
 # cut application (plotting path, works on any per-particle cache)
 # ---------------------------------------------------------------------------
-def limit_error_bars(y, yerr, upper_limit=1.0):
-    yerr_upper = np.minimum(y + yerr, upper_limit) - y
-    return yerr, yerr_upper
-
-
 def theta_to_float(x):
     """Tolerate theta stored as scalar or one-element list/ndarray."""
     if x is None:
@@ -633,6 +640,12 @@ def apply_cuts(df, args):
     mask = (df["theta_deg"] > args.theta_min) & (df["theta_deg"] < args.theta_max)
     print(f"[cut] {args.theta_min:g} < theta < {args.theta_max:g} deg: "
           f"{int(mask.sum())} rows")
+    if args.theta_veto is not None:
+        vlo, vhi = args.theta_veto
+        m = (df["theta_deg"] < vlo) | (df["theta_deg"] > vhi)
+        print(f"[cut] theta outside [{vlo:g}, {vhi:g}] deg (veto): "
+              f"{int((mask & m).sum())} rows")
+        mask &= m
     mask &= df["pT"] > args.min_pt
     print(f"[cut] pT > {args.min_pt:g} GeV: {int(mask.sum())} rows")
     if args.gen_status is not None:
@@ -664,69 +677,41 @@ def apply_cuts(df, args):
     return df
 
 
-def binned_efficiency(df, min_x, max_x, bin_step):
-    """Binomial tracking efficiency in log-spaced pT bins."""
+def log_bins(min_x, max_x, bin_step):
+    """Log-spaced bin edges (pT)."""
     bins = np.exp(np.arange(np.log(min_x), np.log(max_x), bin_step))
     if bins[-1] < max_x:
         bins = np.append(bins, max_x)
-    bin_indices = np.digitize(df["pT"], bins)
-    # close the range at max_x: particles exactly on the last edge belong to
-    # the final bin (as in the reference evaluator)
-    bin_indices = np.where(df["pT"].to_numpy() == bins[-1],
-                           len(bins) - 1, bin_indices)
+    return bins
 
-    centers, effs, errs, ns = [], [], [], []
-    for i in range(1, len(bins)):
-        df_bin = df[bin_indices == i]
-        n_total = len(df_bin)
-        centers.append((bins[i - 1] + bins[i]) / 2)
-        if n_total == 0:
-            effs.append(np.nan)
-            errs.append(0.0)
-            ns.append(0)
-            continue
-        n_matched = int(df_bin["matched"].sum())
-        eff = n_matched / n_total
-        effs.append(eff)
-        errs.append(np.sqrt(eff * (1 - eff) / n_total))
-        ns.append(n_total)
 
-    return (bins, np.array(centers), np.array(effs),
-            np.array(errs), np.array(ns))
+def linear_bins(min_x, max_x, width):
+    """Uniform bin edges over [min_x, max_x] (theta)."""
+    return np.append(np.arange(min_x, max_x, width), max_x)
+
+
+def binned_efficiency(df, bins, column):
+    """Per-bin tracking efficiency with ROOT-style binomial intervals.
+
+    Returns ``(counts, passed, values, lower, upper)``; empty bins have NaN
+    efficiency. The intervals are what rootFig draws (TEfficiency convention:
+    Clopper-Pearson for unweighted counts, one standard deviation)."""
+    from rootfig.histograms.binomial import efficiency_interval, resolve_interval
+
+    x = df[column].to_numpy()
+    counts = np.histogram(x, bins)[0]
+    passed = np.histogram(x[df["matched"].to_numpy()], bins)[0]
+    method = resolve_interval("auto", unweighted=True)
+    values, lower, upper = efficiency_interval(
+        method, passed, counts, passed, counts, weighted=False)
+    return counts, passed, values, lower, upper
 
 
 # ---------------------------------------------------------------------------
 # plot
 # ---------------------------------------------------------------------------
-def make_plot(centers, effs, errs, args, run_info, n_events=None):
-    fig = plt.figure(figsize=(8, 8))
-    ax = fig.add_subplot(111)
-
-    ax.scatter(centers, effs, marker="s", c=[_TEAL] * len(centers),
-               s=30, label=args.label, zorder=3)
-    yerr_low, yerr_up = limit_error_bars(effs, errs, upper_limit=1)
-    ax.errorbar(centers, effs, yerr=[yerr_low, yerr_up], ecolor=_TEAL,
-                linestyle="none", capsize=4, zorder=2)
-
-    ax.set_xlabel("$p_T$ [GeV]")
-    ax.set_ylabel("Tracking efficiency")
-    ax.set_xscale("log")
-    ax.set_xlim([args.min_x, args.max_x])
-    ax.set_ylim([0.01, 1.01])
-    ax.legend(loc="lower right")
-
-    ax.xaxis.set_major_locator(LogLocator(base=10.0, numticks=4))
-    ax.xaxis.set_minor_locator(LogLocator(base=10.0, subs="auto", numticks=10))
-    ax.yaxis.set_major_locator(MultipleLocator(0.1))
-    ax.yaxis.set_minor_locator(MultipleLocator(0.1))
-    plt.minorticks_on()
-    ax.grid(which="major", linestyle=":", linewidth=0.5, color="black")
-    ax.grid(which="minor", linestyle=":", linewidth=0.5, color="gray")
-
-    plt.rcParams["text.usetex"] = False
-    plt.rcParams["font.family"] = "serif"
-
-    # selection textbox (reference-plot layout)
+def _selection_lines(args, run_info, n_events):
+    """Text lines describing the sample and the applied selection."""
     lines = []
     sample_lines = (
         _SAMPLE_PRESETS[args.sample]
@@ -743,52 +728,69 @@ def make_plot(centers, effs, errs, args, run_info, n_events=None):
         lines.append(rf"{metric}, {run_info['events']} events")
     elif n_events is not None:
         lines.append(f"{n_events} events")
-    lines.append(rf"${args.theta_min:g}^\circ < \theta < {args.theta_max:g}^\circ$")
-    extra_cuts = 1 if run_info is not None else 0
+    lines.append(
+        rf"${args.theta_min:g}^\circ < \theta < "
+        + (rf"{args.theta_veto[0]:g}^\circ$, ${args.theta_veto[1]:g}^\circ < \theta < "
+           if getattr(args, "theta_veto", None) else "")
+        + rf"{args.theta_max:g}^\circ$"
+    )
     if args.gen_status is not None:
         status = ", ".join(str(s) for s in args.gen_status)
         lines.append(rf"$genStatus \in [{status}]$")
-        extra_cuts += 1
     if args.min_pt > 0:
         lines.append(rf"$p_T > {args.min_pt:g}~\mathrm{{GeV}}$")
-        extra_cuts += 1
     if args.min_si_hits is not None:
         lines.append(rf"$N_\mathrm{{SI}} \geq {args.min_si_hits}$")
-        extra_cuts += 1
     if args.min_cdc_hits is not None:
         lines.append(rf"$N_\mathrm{{CDC}} \geq {args.min_cdc_hits}$")
-        extra_cuts += 1
     if args.min_si_hits is None and args.min_cdc_hits is None:
         lines.append(rf"$N_\mathrm{{hits}} \geq {args.truth_min_hits}$")
+    return lines
 
-    # reference geometry fits ~5 short lines at fontsize 22; shrink and pull
-    # left for the wide textboxes (run-info and/or sample + many cuts)
-    if run_info is not None:
-        x0, y0, fontsize = 0.30, 0.47, 15
-    elif len(lines) <= 5:
-        x0, y0 = (0.55, 0.5) if extra_cuts else (0.62, 0.33)
-        fontsize = 22 if extra_cuts else 15
+
+def make_plot(df, bins, args, run_info, n_events, out_path, xvar="pT"):
+    """Render the efficiency points with rootFig (FCC-ee mplhep style)."""
+    import rootfig as rf
+
+    column = "pT" if xvar == "pt" else "theta_deg"
+    if xvar == "theta":
+        xlabel = r"$\theta$ [deg]"
+        xlim = (args.theta_min, args.theta_max)
     else:
-        x0, y0, fontsize = 0.35, 0.47, 15
+        xlabel = "$p_T$ [GeV]"
+        xlim = (args.min_x, args.max_x)
+    style = rf.Style(
+        experiment="FCC-ee", status="Simulation",
+        com="91 GeV" if args.sample == "zuds" else None,
+        legend="lower right",
+    )
+    plot = rf.efficiency(
+        {column: df[column].to_numpy(),
+         "matched": df["matched"].to_numpy()},
+        column, passed="matched", bins=bins,
+        logx=(xvar == "pt"), xlim=xlim, ylim=(0.7, 1.0),
+        xlabel=xlabel, ylabel="Tracking efficiency",
+        label=args.label, style=style,
+    )
+    ax = plot.axes[0]
+    ax.minorticks_on()
+    ax.grid(which="major", linestyle=":", linewidth=0.6, color="gray")
+    ax.grid(which="minor", linestyle=":", linewidth=0.3, color="silver")
     ax.text(
-        x0, y0, "\n".join(lines),
-        transform=ax.transAxes,
-        fontsize=fontsize,
-        verticalalignment="center",
-        horizontalalignment="left",
-        linespacing=1.4,
+        0.03, 0.03, "\n".join(_selection_lines(args, run_info, n_events)),
+        transform=ax.transAxes, fontsize=10,
+        verticalalignment="bottom", linespacing=1.4,
         bbox=dict(boxstyle="round,pad=0.35", facecolor="none",
                   edgecolor="none"),
     )
-    return fig
+    plot.save(str(out_path))
+    plot.close()
 
 
 # standard process annotations for the plot textbox
 _SAMPLE_PRESETS = {
-    "zuds": [
-        r"$Z/\gamma^* \rightarrow q\bar{q}\ (q=u,d,s)$",
-        r"$m_Z = 91~\mathrm{GeV}$",
-    ],
+    # the centre-of-mass energy is carried by the rootFig label (com)
+    "zuds": [r"$Z/\gamma^* \rightarrow q\bar{q}\ (q=u,d,s)$"],
 }
 
 
@@ -805,9 +807,17 @@ def parse_args(argv=None):
                         "globs or let the shell expand them; both work): "
                         "hit-level Graphs files, or per-particle cache "
                         "file(s) written by a previous inference run")
-    p.add_argument("-o", "--output", default="tracking_efficiency_vs_pt.png",
-                   help="output image path (default: %(default)s)")
+    p.add_argument("-o", "--output", default=None,
+                   help="output image path (default: "
+                        "tracking_efficiency_vs_<vs>.png)")
     p.add_argument("--label", default="GGTF IDEA", help="legend label")
+    p.add_argument("--vs", choices=("pt", "theta"), default="pt",
+                   help="plot the tracking efficiency against this variable "
+                        "(default: %(default)s)")
+    p.add_argument("--skip-plot", action="store_true",
+                   help="finish after the per-particle cache is written: "
+                        "skip the cuts, table and figure (for inference runs "
+                        "in the training container, which lacks rootFig)")
 
     # inference
     inf = p.add_argument_group("inference (hit-level Graphs input)")
@@ -882,6 +892,14 @@ def parse_args(argv=None):
     inf.add_argument("--save-cache", default=None,
                      help="where to write the per-particle cache parquet "
                           "(default: <output stem>_particles.parquet)")
+    inf.add_argument("--cache-every", type=int, default=0, metavar="N",
+                     help="checkpoint the per-particle cache every N events "
+                          "while inference runs (0 = only at the end); "
+                          "enables progressive plotting of long runs")
+    inf.add_argument("--event-id-offset", type=int, default=0,
+                     help="offset added to cached eventIDs, keeping them "
+                          "unique when caches from parallel processes are "
+                          "merged")
 
     # particle cuts
     cuts = p.add_argument_group("particle cuts")
@@ -899,6 +917,10 @@ def parse_args(argv=None):
                       help="theta > THETA_MIN [deg] (default: %(default)s)")
     cuts.add_argument("--theta-max", type=float, default=170.0,
                       help="theta < THETA_MAX [deg] (default: %(default)s)")
+    cuts.add_argument("--theta-veto", type=float, nargs=2, default=None,
+                      metavar=("LO", "HI"),
+                      help="drop LO <= theta <= HI [deg]; keeps "
+                           "theta < LO or theta > HI")
     cuts.add_argument("--theta-unit", choices=("rad", "deg"), default="rad",
                       help="unit of the theta column (default: %(default)s)")
 
@@ -909,6 +931,9 @@ def parse_args(argv=None):
                    help="upper pT bin edge [GeV] (default: %(default)s)")
     p.add_argument("--bin-step", type=float, default=0.2,
                    help="bin width in natural-log pT (default: %(default)s)")
+    p.add_argument("--theta-bin-width", type=float, default=10.0,
+                   help="theta bin width [deg] for --vs theta "
+                        "(default: %(default)s)")
     p.add_argument("--sample", choices=tuple(_SAMPLE_PRESETS), default=None,
                    help="process annotation shown in the textbox; 'zuds' "
                         "prints the standard Z/gamma* -> qq (q=u,d,s), "
@@ -926,6 +951,11 @@ def main(argv=None):
 
     if args.min_x <= 0 or args.max_x <= args.min_x or args.bin_step <= 0:
         raise SystemExit("require 0 < --min-x < --max-x and --bin-step > 0")
+    if args.cache_every < 0:
+        raise SystemExit("require --cache-every >= 0")
+    if args.theta_min >= args.theta_max or args.theta_bin_width <= 0:
+        raise SystemExit("require --theta-min < --theta-max and "
+                         "--theta-bin-width > 0")
     if args.batch_size is not None and args.batch_size < 1:
         raise SystemExit("require --batch-size >= 1")
     if args.max_batch_tokens is not None and args.max_batch_tokens < 1:
@@ -934,7 +964,8 @@ def main(argv=None):
         raise SystemExit("require --num-shards >= 1 and "
                          "0 <= --shard-id < --num-shards")
 
-    out_path = Path(args.output)
+    out_path = (Path(args.output) if args.output
+                else Path(f"tracking_efficiency_vs_{args.vs}.png"))
 
     values = args.parquet if isinstance(args.parquet, list) else [args.parquet]
     matches = [f for f in expand_input_files(values) if os.path.isfile(f)]
@@ -963,42 +994,81 @@ def main(argv=None):
             raise SystemExit(
                 "hit-level Graphs input requires --checkpoint to run inference"
             )
-        events, meta = run_inference(args)
-        df, run_info = events_to_particles(events, meta, args)
-
         cache_path = args.save_cache or str(
             out_path.with_name(out_path.stem + "_particles.parquet")
         )
+        pieces = []
+        next_offset = [args.event_id_offset]
+
+        def on_chunk(chunk, offset):
+            """Incremental cache checkpoint: rewrite the parquet atomically."""
+            base = args.event_id_offset + offset
+            df_chunk, _ = events_to_particles(chunk, {}, args,
+                                              event_offset=base)
+            pieces.append(df_chunk)
+            tmp = cache_path + ".tmp"
+            pd.concat(pieces, ignore_index=True).to_parquet(tmp)
+            os.replace(tmp, cache_path)
+            next_offset[0] = base + len(chunk)
+            n_rows = sum(len(p) for p in pieces)
+            print(f"\n[cache] checkpoint: {cache_path} "
+                  f"({base + len(chunk)} events, {n_rows} particles)")
+
+        events, meta = run_inference(
+            args, on_chunk=on_chunk if args.cache_every > 0 else None)
+        df_tail, run_info = events_to_particles(
+            events, meta, args, event_offset=next_offset[0])
+        df = pd.concat(pieces + [df_tail], ignore_index=True)
+
         df.to_parquet(cache_path)
         with open(Path(cache_path).with_suffix(".json"), "w") as fh:
             json.dump(run_info, fh, indent=2, sort_keys=True)
         print(f"[cache] wrote {cache_path} ({len(df)} particles) + .json")
 
+    if args.skip_plot:
+        print("[mode] --skip-plot: cache kept, skipping cuts, table and plot")
+        return 0
+
     df = apply_cuts(df, args)
-    bins, centers, effs, errs, ns = binned_efficiency(
-        df, args.min_x, args.max_x, args.bin_step
-    )
+    if args.vs == "theta":
+        # same sample as the vs-pT plot: keep only the plotted pT window
+        df = df[df["pT"].between(args.min_x, args.max_x)]
+        print(f"[cut] {args.min_x:g} <= pT <= {args.max_x:g} GeV "
+              f"(plotted pT window): {len(df)} rows")
+        bins = linear_bins(args.theta_min, args.theta_max,
+                           args.theta_bin_width)
+        column = "theta_deg"
+    else:
+        bins = log_bins(args.min_x, args.max_x, args.bin_step)
+        column = "pT"
+    ns, passed, values, lower, upper = binned_efficiency(df, bins, column)
 
     n_events = (int(df["eventID"].nunique())
                 if "eventID" in df.columns else None)
 
+    if args.vs == "theta":
+        x_desc = (f"[{args.theta_min:g}, {args.theta_max:g}] deg with pT in "
+                  f"[{args.min_x:g}, {args.max_x:g}] GeV")
+        bin_label = "theta bin [deg]"
+    else:
+        x_desc = f"[{args.min_x:g}, {args.max_x:g}] GeV"
+        bin_label = "pT bin [GeV]"
     total = int(ns.sum())
-    matched = int(round(float(np.nansum(effs * ns))))
+    matched = int(passed.sum())
     if total:
-        print(f"\nselection: {total} particles in "
-              f"[{args.min_x:g}, {args.max_x:g}] GeV"
+        print(f"\nselection: {total} particles in {x_desc}"
               + (f" from {n_events} events" if n_events is not None else "")
               + f", {matched} matched, "
               f"overall eff = {matched / total:.4f}")
-    print(f"{'pT bin [GeV]':>22} {'N':>7} {'eff':>9}")
-    for lo, hi, e, er, n in zip(bins[:-1], bins[1:], effs, errs, ns):
+    print(f"{bin_label:>22} {'N':>7} {'eff':>9}")
+    for lo, hi, n, e, el, eu in zip(bins[:-1], bins[1:], ns, values,
+                                    values - lower, upper - values):
         if n == 0:
             continue
-        print(f"[{lo:9.3f}, {hi:9.3f}] {n:7d} {e:7.4f} +/- {er:.4f}")
+        print(f"[{lo:9.3f}, {hi:9.3f}] {n:7d} {e:7.4f} -{el:.4f} +{eu:.4f}")
 
-    fig = make_plot(centers, effs, errs, args, run_info, n_events)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+    make_plot(df, bins, args, run_info, n_events, out_path, xvar=args.vs)
     print(f"saved {out_path}")
 
 

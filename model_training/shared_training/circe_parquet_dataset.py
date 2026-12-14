@@ -70,6 +70,7 @@ class SharedParquetEventDataset(Dataset):
         self.files = expand_parquet_inputs(files)
         self.max_hits = max_hits_per_event
         self._index = []
+        n_empty = 0
         for path in self.files:
             parquet = pq.ParquetFile(path)
             missing = sorted(set(REQUIRED_COLUMNS) - set(parquet.schema_arrow.names))
@@ -80,6 +81,12 @@ class SharedParquetEventDataset(Dataset):
                     "n_hit"
                 ].to_pylist()
                 for row, size in enumerate(sizes):
+                    # A hitless event carries no training signal for either
+                    # model and GATr cannot build a graph for it. Drop it from
+                    # the common index so CIRCE and GATr keep the same plan.
+                    if int(size) <= 0:
+                        n_empty += 1
+                        continue
                     effective = min(int(size), max_hits_per_event) if max_hits_per_event else int(size)
                     self._index.append((path, row_group, row, effective))
         if not self._index:
@@ -88,7 +95,8 @@ class SharedParquetEventDataset(Dataset):
         print(
             f"SharedParquetEventDataset: {len(self._index)} events from "
             f"{len(self.files)} files; hits/event min={sizes[0]}, "
-            f"median={sizes[len(sizes)//2]}, max={sizes[-1]}", flush=True,
+            f"median={sizes[len(sizes)//2]}, max={sizes[-1]}; "
+            f"dropped {n_empty} events with n_hit == 0", flush=True,
         )
 
     def __len__(self):

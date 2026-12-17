@@ -1,0 +1,100 @@
+{
+  "default-epoch14.ckpt": {
+    "paper_id": "reference_best",
+    "architecture": [
+      8,
+      12,
+      64
+    ],
+    "parameters": 759822,
+    "completed_epoch": 14,
+    "training_step": 524216,
+    "source_checkpoint_sha256": "c306679369ba1407a3c28d63881c29de5d3f09f56dbc28e6da969e0995ae59bc",
+    "ema_sha256": "aff665214eb6f7cb8f803b3856370131fde7f23f8b77f903e0dbcda25f9277a9",
+    "file_sha256": "dd763f619e6b29d93764710f00ef225333d446d4b2cda3668ccef0b032f16b38"
+  },
+  "default-epoch16.ckpt": {
+    "paper_id": "reference_latest",
+    "architecture": [
+      8,
+      12,
+      64
+    ],
+    "parameters": 759822,
+    "completed_epoch": 16,
+    "training_step": 599104,
+    "source_checkpoint_sha256": "35330d576ed877924744474bd1e4fab95dd34a46afd90375e0674c5630fdb719",
+    "ema_sha256": "21785a78023e5bd38f51edb7bfa231f48723757fabc5e32a4175fa9a7b380815",
+    "file_sha256": "b0b87e1e89db2d74a96950bef14ba5b839c00423f03155da934b763616325e8e"
+  },
+  "default-epoch08.ckpt": {
+    "paper_id": "medium_epoch8",
+    "architecture": [
+      8,
+      12,
+      64
+    ],
+    "parameters": 759822,
+    "completed_epoch": 8,
+    "training_step": 299552,
+    "source_checkpoint_sha256": "929ac44a238404fae8ad694417804b8cd297a470d53578c7cf4de73d0015f3b0",
+    "ema_sha256": "0bf3c998cc5a32277c13f24e3019867ddf3cbe3272aa5915d776c6cf7b0c30e9",
+    "file_sha256": "91c465bc36ce1745bf5927e64f44b1b9d5d4085f6a5e9464f8edb82823ce5a3f"
+  },
+  "large-epoch08.ckpt": {
+    "paper_id": "large_epoch8",
+    "architecture": [
+      10,
+      16,
+      64
+    ],
+    "parameters": 1333878,
+    "completed_epoch": 8,
+    "training_step": 299552,
+    "source_checkpoint_sha256": "0de7bb760df78a01bcbbc59bd504c6e92dc308bd81e88271de21b977826c1e12",
+    "ema_sha256": "14b7493e0e2c2aa1ee058c168ad1eddcdbc0a3dc73402dd76d39c22d3d15fb06",
+    "file_sha256": "7ceeaab784e5854f16351bcb145a70e04798be2323ff5b9da4b6df3dfba51893"
+  },
+  "small-epoch08.ckpt": {
+    "paper_id": "compact_epoch8",
+    "architecture": [
+      6,
+      8,
+      96
+    ],
+    "parameters": 693102,
+    "completed_epoch": 8,
+    "training_step": 299552,
+    "source_checkpoint_sha256": "558c8fd10425dff1701667e87ccc827448c5d0ac275fdbb8d880fca44ff3e470",
+    "ema_sha256": "9ae10a4caefa912063cc15843884ccdb4a90842df8b1773a47fafe3e9701d91c",
+    "file_sha256": "b6aa01871a53cf7094f8556df6d321102d6d204a18ee36fdfe77882c20424c2a"
+  },
+  "small-epoch16.ckpt": {
+    "paper_id": "compact_latest",
+    "architecture": [
+      6,
+      8,
+      96
+    ],
+    "parameters": 693102,
+    "completed_epoch": 16,
+    "training_step": 599104,
+    "source_checkpoint_sha256": "0ff748e2e4376373728abf22a9c430d9dbbee10d704a8f639ef260053d4eb39d",
+    "ema_sha256": "b157d445c3599b630faa7c1291af2e4681ff0ca986717494777c5017723ed91e",
+    "file_sha256": "37431395f960fbc26887c6255703fb3bc0ff898f988d7538f87fab8c7f77766c"
+  },
+  "small-step100000.ckpt": {
+    "paper_id": "compact_timing",
+    "architecture": [
+      6,
+      8,
+      96
+    ],
+    "parameters": 693102,
+    "completed_epoch": null,
+    "training_step": 100000,
+    "source_checkpoint_sha256": "16f41978efcfdefccd50bc981e8f64466cfce295ea38c6ae5e8eac72f8975643",
+    "ema_sha256": "590a97ef848a98d29f2d08e31cf25e56437908db30eb74bfafe60eae7dcebdf9",
+    "file_sha256": "b922132b6d517cfd1feb21b1585da969176a26f2e1e5eb37ead8e960fd92f764"
+  }
+}

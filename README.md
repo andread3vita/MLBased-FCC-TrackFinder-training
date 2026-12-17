@@ -5,9 +5,6 @@ It covers three steps: creating the training dataset, training the models
 (**CIRCE** and **GATr**), and converting a trained checkpoint to ONNX for C++
 inference.
 
-For the CIRCE paper, see the [trained weights, numerical results and reproduction
-instructions](model_training/CIRCE/paper/).
-
 # Environment setup
 
 Two different environments are involved:

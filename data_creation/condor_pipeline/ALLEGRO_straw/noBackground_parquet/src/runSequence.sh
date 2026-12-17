@@ -46,7 +46,7 @@ then
             --outputFile out_sim_edm4hep_${SEED}.root \
             --inputFiles out_${SEED}.hepmc \
             --numberOfEvents $NEV \
-            --vertexSigma 5.96e-3 23.8e-6 0.397 36.3 \
+            --vertexSigma 5.96e-3 23.8e-6 0.397  0.0363 \
             --random.seed $SEED \
             --steeringFile  $WORK_DIR/data_creation/condor_pipeline/ALLEGRO_straw/noBackground_parquet/utils/SteeringFile_ALLEGRO_o2_v01.py \
             --part.userParticleHandler=''  \
@@ -58,7 +58,7 @@ then
             --outputFile out_sim_edm4hep_${SEED}.root \
             --inputFiles out_${SEED}.hepmc \
             --numberOfEvents $NEV \
-            --vertexSigma 5.96e-3 23.8e-6 0.397 36.3 \
+            --vertexSigma 5.96e-3 23.8e-6 0.397  0.0363 \
             --random.seed $SEED \
             --steeringFile  $WORK_DIR/data_creation/condor_pipeline/ALLEGRO_straw/noBackground_parquet/utils/SteeringFile_ALLEGRO_o2_v01.py \
             --part.userParticleHandler='' \

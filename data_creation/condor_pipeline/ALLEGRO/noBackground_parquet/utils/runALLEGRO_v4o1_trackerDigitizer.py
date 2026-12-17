@@ -28,17 +28,21 @@ geoservice.OutputLevel = INFO
 
 # different sensors for inner/outer barrel layers
 # see https://indico.cern.ch/event/1244371/contributions/5350233
-innerVertexResolution_x = 0.003  # [mm], assume 3 µm resolution for ARCADIA sensor
-innerVertexResolution_y = 0.003  # [mm], assume 3 µm resolution for ARCADIA sensor
-innerVertexResolution_t = 5  # [ns]
-outerVertexResolution_x = 0.003 / math.sqrt(12)  # [mm], assume ATLASPix3 sensor with 50 µm pitch
-outerVertexResolution_y = 0.003 / math.sqrt(12)  # [mm], assume ATLASPix3 sensor with 150 µm pitch
-outerVertexResolution_t = 5  # [ns]
+innerVertexResolution_x = 0.003 # [mm], assume 3 µm resolution for DRD3 OCTOPUS sensors
+innerVertexResolution_y = 0.003 # [mm], assume 3 µm resolution for DRD3 OCTOPUS sensors
+innerVertexResolution_t = 5     # [ns], assume 5 ns timing resolution from time-over-threshold for DRD3 OCTOPUS sensors
+innerVertexNlayers = 3          # Set this to 4 when using the ultra-light inner vertex detector and to 5 when using FCC-SEED (set in $K4GEO/FCCee/IDEA/compact/IDEA_o1_v04/VertexComplete_o1_v04.xml)
+
+outerVertexResolution_x = 0.003 # [mm], assume 3 µm resolution for DRD3 OCTOPUS sensors
+outerVertexResolution_y = 0.003 # [mm], assume 3 µm resolution for DRD3 OCTOPUS sensors
+outerVertexResolution_t = 5     # [ns], assume 5 ns timing resolution from time-over-threshold for DRD3 OCTOPUS sensors
+
+outerVertexBarrelNlayers = 2
 
 # silicon wrapper hits parameters
-siWrapperResolution_x = 0.050 / math.sqrt(12)  # [mm]
-siWrapperResolution_y = 0.050 / math.sqrt(12)  # [mm]
-siWrapperResolution_t = 0.040  # [ns], assume 40 ps timing resolution for a single layer -> Should lead to <30 ps resolution when >1 hit
+siWrapperResolution_x = 0.050 / math.sqrt(12)  # [mm], assume 50 µm pitch for the silicon wrapper (hybrid LGADs or monolithic sensor with gain), leading to a binary resolution of 50/sqrt(12) µm
+siWrapperResolution_y = 0.050 / math.sqrt(12)  # [mm], assume 50 µm pitch for the silicon wrapper (hybrid LGADs or monolithic sensor with gain), leading to a binary resolution of 50/sqrt(12) µm
+siWrapperResolution_t = 0.040                  # [ns], assume 40 ps timing resolution per hit
 
 from Configurables import DDPlanarDigi
 
@@ -48,9 +52,9 @@ vtxb_digitizer = DDPlanarDigi("VTXBdigitizer")
 vtxb_digitizer.SubDetectorName = "Vertex"
 vtxb_digitizer.CellIDBits = 32
 vtxb_digitizer.IsStrip = False
-vtxb_digitizer.ResolutionU = [innerVertexResolution_x]*3 +[outerVertexResolution_x]*2
-vtxb_digitizer.ResolutionV = [innerVertexResolution_y]*3 +[outerVertexResolution_y]*2
-vtxb_digitizer.ResolutionT = [innerVertexResolution_t]*3 +[outerVertexResolution_t]*2
+vtxb_digitizer.ResolutionU = [innerVertexResolution_x]*innerVertexNlayers + [outerVertexResolution_x]*outerVertexBarrelNlayers
+vtxb_digitizer.ResolutionV = [innerVertexResolution_y]*innerVertexNlayers + [outerVertexResolution_y]*outerVertexBarrelNlayers
+vtxb_digitizer.ResolutionT = [innerVertexResolution_t]*innerVertexNlayers + [outerVertexResolution_t]*outerVertexBarrelNlayers
 vtxb_digitizer.SimTrackHitCollectionName = ["VertexBarrelCollection"]
 vtxb_digitizer.SimTrkHitRelCollection = ["VTXBSimDigiLinks"]
 vtxb_digitizer.TrackerHitCollectionName = ["VTXBDigis"]
